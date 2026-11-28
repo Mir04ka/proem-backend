@@ -13,10 +13,10 @@ import (
 type ArticleService interface {
 	Publish(ctx context.Context, authorID uuid.UUID, title, content string, tags []string, isPublic bool) (*domain.Article, error)
 	Update(ctx context.Context, authorID, articleID uuid.UUID, title, content string, tags []string, isPublic *bool) (*domain.Article, error)
-	GetByID(ctx context.Context, id uuid.UUID) (*domain.Article, error)
+	GetByID(ctx context.Context, id uuid.UUID, viewerID *uuid.UUID) (*domain.Article, error)
 	List(ctx context.Context, limit, offset int, query, tag string) ([]*domain.Article, error)
-	ListByAuthor(ctx context.Context, authorID uuid.UUID, limit, offset int) ([]*domain.Article, error)
-	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, error)
+	ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, limit, offset int) ([]*domain.Article, error)
+	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error)
 	AddComment(ctx context.Context, articleID, authorID uuid.UUID, parentID *uuid.UUID, content string) (*domain.Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*domain.Comment, error)
 
@@ -81,16 +81,19 @@ func (s *articleService) Update(ctx context.Context, authorID, articleID uuid.UU
 
 	if isPublic != nil {
 		if *isPublic {
-			if article.Visibility != domain.VisibilityPublic {
-				article.Visibility = domain.VisibilityUnlisted
-				article.ModerationStatus = domain.ModerationPending
-				article.ModerationReason = nil
-			}
+			// При любом изменении публичной статьи она снова должна пройти модерацию
+			article.Visibility = domain.VisibilityUnlisted
+			article.ModerationStatus = domain.ModerationPending
+			article.ModerationReason = nil
 		} else {
 			article.Visibility = domain.VisibilityUnlisted
 			article.ModerationStatus = domain.ModerationNone
 			article.ModerationReason = nil
 		}
+	} else if article.Visibility == domain.VisibilityPublic {
+		article.Visibility = domain.VisibilityUnlisted
+		article.ModerationStatus = domain.ModerationPending
+		article.ModerationReason = nil
 	}
 
 	if err := s.repo.Update(ctx, article, tags); err != nil {
@@ -99,13 +102,18 @@ func (s *articleService) Update(ctx context.Context, authorID, articleID uuid.UU
 	return article, nil
 }
 
-func (s *articleService) GetByID(ctx context.Context, id uuid.UUID) (*domain.Article, error) {
+func (s *articleService) GetByID(ctx context.Context, id uuid.UUID, viewerID *uuid.UUID) (*domain.Article, error) {
 	article, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.repo.IncrementViews(ctx, id); err == nil {
 		article.ViewsCount++
+	}
+	if viewerID != nil {
+		if vote, err := s.repo.GetUserVote(ctx, id, *viewerID); err == nil {
+			article.UserVote = vote
+		}
 	}
 	if article.Preview == "" {
 		article.Preview = GeneratePreview(article.Content, 250)
@@ -132,14 +140,15 @@ func (s *articleService) List(ctx context.Context, limit, offset int, query, tag
 	return articles, nil
 }
 
-func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, limit, offset int) ([]*domain.Article, error) {
+func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, limit, offset int) ([]*domain.Article, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	articles, err := s.repo.ListByAuthorID(ctx, authorID, limit, offset)
+	includeUnlisted := viewerID != nil && *viewerID == authorID
+	articles, err := s.repo.ListByAuthorID(ctx, authorID, includeUnlisted, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -151,9 +160,9 @@ func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, l
 	return articles, nil
 }
 
-func (s *articleService) Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, error) {
+func (s *articleService) Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error) {
 	if _, err := s.repo.GetByID(ctx, articleID); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	return s.repo.Vote(ctx, articleID, userID, value)
 }
@@ -200,7 +209,6 @@ func (s *articleService) GetComments(ctx context.Context, articleID uuid.UUID) (
 		return nil, err
 	}
 
-	// Собираем дерево комментариев за O(N)
 	byID := make(map[uuid.UUID]*domain.Comment, len(flat))
 	for _, c := range flat {
 		c.Replies = make([]*domain.Comment, 0)
@@ -251,7 +259,6 @@ func (s *articleService) RejectPublic(ctx context.Context, articleID uuid.UUID, 
 	if !article.IsPublished || article.ModerationStatus != domain.ModerationPending {
 		return domain.ErrArticleNotPending
 	}
-	// Статья остаётся доступной по ссылке, но не попадает в общий список
 	return s.repo.UpdateModeration(ctx, articleID, true, domain.VisibilityUnlisted, domain.ModerationRejected, reason)
 }
 
@@ -259,6 +266,5 @@ func (s *articleService) Unpublish(ctx context.Context, articleID uuid.UUID, rea
 	if _, err := s.repo.GetByIDAnyStatus(ctx, articleID); err != nil {
 		return err
 	}
-	// Полное снятие публикации: доступ закрывается даже по прямой ссылке
 	return s.repo.UpdateModeration(ctx, articleID, false, domain.VisibilityUnlisted, domain.ModerationRejected, reason)
 }

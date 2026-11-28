@@ -225,13 +225,18 @@ func (r *articleRepo) List(ctx context.Context, limit, offset int, searchQuery, 
 	return r.fetchArticles(ctx, query, args...)
 }
 
-func (r *articleRepo) ListByAuthorID(ctx context.Context, authorID uuid.UUID, limit, offset int) ([]*domain.Article, error) {
-	query := articleSelectFields + `
-		WHERE a.author_id = $1 AND a.is_published = TRUE AND a.visibility = 'public' AND a.moderation_status = 'approved'
+func (r *articleRepo) ListByAuthorID(ctx context.Context, authorID uuid.UUID, includeUnlisted bool, limit, offset int) ([]*domain.Article, error) {
+	whereExtra := "AND a.visibility = 'public' AND a.moderation_status = 'approved'"
+	if includeUnlisted {
+		whereExtra = ""
+	}
+
+	query := articleSelectFields + fmt.Sprintf(`
+		WHERE a.author_id = $1 AND a.is_published = TRUE %s
 		GROUP BY a.id, u.username, u.email
 		ORDER BY a.created_at DESC
 		LIMIT $2 OFFSET $3
-	`
+	`, whereExtra)
 	return r.fetchArticles(ctx, query, authorID, limit, offset)
 }
 
@@ -263,20 +268,62 @@ func (r *articleRepo) fetchArticles(ctx context.Context, query string, args ...i
 	return articles, nil
 }
 
-func (r *articleRepo) Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, error) {
-	voteQuery := `
-		INSERT INTO article_votes (article_id, user_id, value, created_at)
-		VALUES ($1, $2, $3, NOW())
-		ON CONFLICT (article_id, user_id) DO UPDATE SET value = EXCLUDED.value
-	`
-	if _, err := r.db.Exec(ctx, voteQuery, articleID, userID, value); err != nil {
-		return 0, err
+func (r *articleRepo) Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error) {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback(ctx)
+
+	var existing int16
+	err = tx.QueryRow(ctx, `
+		SELECT value FROM article_votes WHERE article_id = $1 AND user_id = $2
+	`, articleID, userID).Scan(&existing)
+
+	userVote := int(value)
+	if err == nil {
+		if existing == value {
+			if _, err := tx.Exec(ctx, `DELETE FROM article_votes WHERE article_id = $1 AND user_id = $2`, articleID, userID); err != nil {
+				return 0, 0, err
+			}
+			userVote = 0
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE article_votes SET value = $3 WHERE article_id = $1 AND user_id = $2`, articleID, userID, value); err != nil {
+				return 0, 0, err
+			}
+		}
+	} else if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO article_votes (article_id, user_id, value, created_at)
+			VALUES ($1, $2, $3, NOW())
+		`, articleID, userID, value); err != nil {
+			return 0, 0, err
+		}
+	} else {
+		return 0, 0, err
 	}
 
 	var score int
-	sumQuery := `SELECT COALESCE(SUM(value), 0) FROM article_votes WHERE article_id = $1`
-	err := r.db.QueryRow(ctx, sumQuery, articleID).Scan(&score)
-	return score, err
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(value), 0) FROM article_votes WHERE article_id = $1`, articleID).Scan(&score); err != nil {
+		return 0, 0, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, err
+	}
+	return score, userVote, nil
+}
+
+func (r *articleRepo) GetUserVote(ctx context.Context, articleID, userID uuid.UUID) (int, error) {
+	var val int
+	err := r.db.QueryRow(ctx, `SELECT value FROM article_votes WHERE article_id = $1 AND user_id = $2`, articleID, userID).Scan(&val)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return val, nil
 }
 
 func (r *articleRepo) IncrementViews(ctx context.Context, id uuid.UUID) error {

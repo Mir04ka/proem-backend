@@ -80,6 +80,7 @@ func main() {
 	router.Static("/uploads", cfg.UploadDir)
 
 	authMiddleware := middleware.AuthMiddleware(jwtManager)
+	optionalAuthMiddleware := middleware.OptionalAuthMiddleware(jwtManager)
 	adminMiddleware := middleware.AdminMiddleware(userRepo)
 
 	api := router.Group("/api/v1")
@@ -98,8 +99,9 @@ func main() {
 		{
 			users.GET("", authHandler.ListUsers)
 			users.GET("/:id", authHandler.GetProfile)
-			users.GET("/:id/articles", articleHandler.ListByUser)
+			users.GET("/:id/articles", optionalAuthMiddleware, articleHandler.ListByUser)
 		}
+		api.GET("/me/articles", authMiddleware, articleHandler.ListMyArticles)
 		api.GET("/u/:nick", authHandler.GetProfileByUsername)
 
 		// Articles
@@ -112,7 +114,7 @@ func main() {
 		// An article
 		articleSingle := api.Group("/a")
 		{
-			articleSingle.GET("/:id", articleHandler.GetByID)
+			articleSingle.GET("/:id", optionalAuthMiddleware, articleHandler.GetByID)
 			articleSingle.GET("/:id/comments", articleHandler.GetComments)
 
 			articleSingle.PUT("/:id", authMiddleware, articleHandler.Update)

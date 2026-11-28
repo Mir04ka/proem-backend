@@ -77,7 +77,8 @@ func (h *ArticleHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	article, err := h.articleService.GetByID(c.Request.Context(), articleID)
+	viewerID := middleware.GetOptionalUserID(c)
+	article, err := h.articleService.GetByID(c.Request.Context(), articleID, viewerID)
 	if err != nil {
 		HandleError(c, err)
 		return
@@ -108,8 +109,22 @@ func (h *ArticleHandler) ListByUser(c *gin.Context) {
 
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	viewerID := middleware.GetOptionalUserID(c)
 
-	articles, err := h.articleService.ListByAuthor(c.Request.Context(), authorID, limit, offset)
+	articles, err := h.articleService.ListByAuthor(c.Request.Context(), authorID, viewerID, limit, offset)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, articles)
+}
+
+func (h *ArticleHandler) ListMyArticles(c *gin.Context) {
+	userID := c.MustGet(middleware.CtxUserIDKey).(uuid.UUID)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+
+	articles, err := h.articleService.ListByAuthor(c.Request.Context(), userID, &userID, limit, offset)
 	if err != nil {
 		HandleError(c, err)
 		return
@@ -136,13 +151,16 @@ func (h *ArticleHandler) Vote(c *gin.Context) {
 		return
 	}
 
-	score, err := h.articleService.Vote(c.Request.Context(), articleID, userID, dto.Value)
+	score, userVote, err := h.articleService.Vote(c.Request.Context(), articleID, userID, dto.Value)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"rating_score": score})
+	c.JSON(http.StatusOK, gin.H{
+		"rating_score": score,
+		"user_vote":    userVote,
+	})
 }
 
 // GET /api/v1/articles/:id/comments
