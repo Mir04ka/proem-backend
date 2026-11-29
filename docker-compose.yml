@@ -43,5 +43,6 @@ volumes:
   pgdata:
 
 networks:
+  internal:
   proem_net:
-    driver: bridge
+    external: true
