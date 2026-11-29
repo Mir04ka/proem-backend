@@ -37,6 +37,6 @@ type UserRepository interface {
 	GetByEmail(ctx context.Context, email string) (*User, error)
 	GetByUsername(ctx context.Context, username string) (*User, error)
 	GetByVerificationToken(ctx context.Context, token string) (*User, error)
-	List(ctx context.Context, limit, offset int) ([]*UserProfile, error)
+	List(ctx context.Context, limit, offset int) ([]*UserProfile, int, error)
 	Update(ctx context.Context, user *User) error
 }

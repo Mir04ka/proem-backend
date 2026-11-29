@@ -14,8 +14,8 @@ type ArticleService interface {
 	Publish(ctx context.Context, authorID uuid.UUID, title, content string, tags []string, isPublic bool) (*domain.Article, error)
 	Update(ctx context.Context, authorID, articleID uuid.UUID, title, content string, tags []string, isPublic *bool) (*domain.Article, error)
 	GetByID(ctx context.Context, id uuid.UUID, viewerID *uuid.UUID) (*domain.Article, error)
-	List(ctx context.Context, limit, offset int, query, tag string) ([]*domain.Article, error)
-	ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, limit, offset int) ([]*domain.Article, error)
+	List(ctx context.Context, limit, offset int, query string, tags []string) ([]*domain.Article, int, error)
+	ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, filter string, limit, offset int) ([]*domain.Article, int, error)
 	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error)
 	AddComment(ctx context.Context, articleID, authorID uuid.UUID, parentID *uuid.UUID, content string) (*domain.Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*domain.Comment, error)
@@ -121,26 +121,43 @@ func (s *articleService) GetByID(ctx context.Context, id uuid.UUID, viewerID *uu
 	return article, nil
 }
 
-func (s *articleService) List(ctx context.Context, limit, offset int, query, tag string) ([]*domain.Article, error) {
+func (s *articleService) List(ctx context.Context, limit, offset int, query string, tags []string) ([]*domain.Article, int, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	articles, err := s.repo.List(ctx, limit, offset, strings.TrimSpace(query), strings.TrimSpace(tag))
+
+	seen := make(map[string]struct{})
+	cleanTags := make([]string, 0, len(tags))
+	for _, raw := range tags {
+		for _, part := range strings.Split(raw, ",") {
+			tg := strings.TrimSpace(strings.TrimPrefix(part, "#"))
+			if tg == "" {
+				continue
+			}
+			key := strings.ToLower(tg)
+			if _, exists := seen[key]; !exists {
+				seen[key] = struct{}{}
+				cleanTags = append(cleanTags, tg)
+			}
+		}
+	}
+
+	articles, total, err := s.repo.List(ctx, limit, offset, strings.TrimSpace(query), cleanTags)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, a := range articles {
 		if a.Preview == "" {
 			a.Preview = GeneratePreview(a.Content, 250)
 		}
 	}
-	return articles, nil
+	return articles, total, nil
 }
 
-func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, limit, offset int) ([]*domain.Article, error) {
+func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, viewerID *uuid.UUID, filter string, limit, offset int) ([]*domain.Article, int, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
@@ -148,16 +165,16 @@ func (s *articleService) ListByAuthor(ctx context.Context, authorID uuid.UUID, v
 		offset = 0
 	}
 	includeUnlisted := viewerID != nil && *viewerID == authorID
-	articles, err := s.repo.ListByAuthorID(ctx, authorID, includeUnlisted, limit, offset)
+	articles, total, err := s.repo.ListByAuthorID(ctx, authorID, includeUnlisted, filter, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for _, a := range articles {
 		if a.Preview == "" {
 			a.Preview = GeneratePreview(a.Content, 250)
 		}
 	}
-	return articles, nil
+	return articles, total, nil
 }
 
 func (s *articleService) Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error) {

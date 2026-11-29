@@ -128,12 +128,17 @@ func (h *AuthHandler) ListUsers(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	users, err := h.authService.ListUsers(c.Request.Context(), limit, offset)
+	users, total, err := h.authService.ListUsers(c.Request.Context(), limit, offset)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, users)
+	c.JSON(http.StatusOK, gin.H{
+		"items":  users,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }
 
 func (h *AuthHandler) GetProfileByUsername(c *gin.Context) {

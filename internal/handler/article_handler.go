@@ -87,17 +87,22 @@ func (h *ArticleHandler) GetByID(c *gin.Context) {
 }
 
 func (h *ArticleHandler) List(c *gin.Context) {
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 	query := c.Query("q")
-	tag := c.Query("tag")
+	tags := c.QueryArray("tag")
 
-	articles, err := h.articleService.List(c.Request.Context(), limit, offset, query, tag)
+	articles, total, err := h.articleService.List(c.Request.Context(), limit, offset, query, tags)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, articles)
+	c.JSON(http.StatusOK, gin.H{
+		"items":  articles,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }
 
 func (h *ArticleHandler) ListByUser(c *gin.Context) {
@@ -107,29 +112,41 @@ func (h *ArticleHandler) ListByUser(c *gin.Context) {
 		return
 	}
 
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	filter := c.DefaultQuery("filter", "all")
 	viewerID := middleware.GetOptionalUserID(c)
 
-	articles, err := h.articleService.ListByAuthor(c.Request.Context(), authorID, viewerID, limit, offset)
+	articles, total, err := h.articleService.ListByAuthor(c.Request.Context(), authorID, viewerID, filter, limit, offset)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, articles)
+	c.JSON(http.StatusOK, gin.H{
+		"items":  articles,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }
 
 func (h *ArticleHandler) ListMyArticles(c *gin.Context) {
 	userID := c.MustGet(middleware.CtxUserIDKey).(uuid.UUID)
-	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+	filter := c.DefaultQuery("filter", "all")
 
-	articles, err := h.articleService.ListByAuthor(c.Request.Context(), userID, &userID, limit, offset)
+	articles, total, err := h.articleService.ListByAuthor(c.Request.Context(), userID, &userID, filter, limit, offset)
 	if err != nil {
 		HandleError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, articles)
+	c.JSON(http.StatusOK, gin.H{
+		"items":  articles,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }
 
 // POST /api/v1/articles/:id/vote

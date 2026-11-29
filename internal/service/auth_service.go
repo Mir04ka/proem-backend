@@ -23,7 +23,7 @@ type AuthService interface {
 	ChangePassword(ctx context.Context, userID uuid.UUID, oldPassword, newPassword string) error
 	GetProfile(ctx context.Context, userID uuid.UUID) (*domain.UserProfile, error)
 	GetProfileByUsername(ctx context.Context, username string) (*domain.UserProfile, error)
-	ListUsers(ctx context.Context, limit, offset int) ([]*domain.UserProfile, error)
+	ListUsers(ctx context.Context, limit, offset int) ([]*domain.UserProfile, int, error)
 }
 
 type authService struct {
@@ -164,7 +164,7 @@ func (s *authService) GetProfileByUsername(ctx context.Context, username string)
 	}, nil
 }
 
-func (s *authService) ListUsers(ctx context.Context, limit, offset int) ([]*domain.UserProfile, error) {
+func (s *authService) ListUsers(ctx context.Context, limit, offset int) ([]*domain.UserProfile, int, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}

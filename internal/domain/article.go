@@ -57,8 +57,8 @@ type ArticleRepository interface {
 	Update(ctx context.Context, article *Article, tags []string) error
 	UpdateModeration(ctx context.Context, id uuid.UUID, isPublished bool, visibility, moderationStatus string, reason *string) error
 
-	List(ctx context.Context, limit, offset int, query, tag string) ([]*Article, error)
-	ListByAuthorID(ctx context.Context, authorID uuid.UUID, includeUnlisted bool, limit, offset int) ([]*Article, error)
+	List(ctx context.Context, limit, offset int, query string, tags []string) ([]*Article, int, error)
+	ListByAuthorID(ctx context.Context, authorID uuid.UUID, includeUnlisted bool, filter string, limit, offset int) ([]*Article, int, error)
 	ListPendingModeration(ctx context.Context, limit, offset int) ([]*Article, error)
 
 	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error)

@@ -180,38 +180,56 @@ func (r *articleRepo) GetByIDAnyStatus(ctx context.Context, id uuid.UUID) (*doma
 }
 
 func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+	return strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`).Replace(s)
 }
 
-func (r *articleRepo) List(ctx context.Context, limit, offset int, searchQuery, tag string) ([]*domain.Article, error) {
+func (r *articleRepo) List(ctx context.Context, limit, offset int, searchQuery string, tags []string) ([]*domain.Article, int, error) {
 	conds := []string{
 		"a.is_published = TRUE",
 		"a.visibility = 'public'",
 		"a.moderation_status = 'approved'",
 	}
-	args := make([]interface{}, 0, 4)
+	args := make([]interface{}, 0, 6)
 
 	if searchQuery != "" {
 		args = append(args, "%"+escapeLike(searchQuery)+"%")
-		idx := len(args)
+		qIdx := len(args)
+
+		cleanTagQuery := strings.TrimPrefix(searchQuery, "#")
+		args = append(args, "%"+escapeLike(cleanTagQuery)+"%")
+		tIdx := len(args)
+
 		conds = append(conds, fmt.Sprintf(`(
-			a.title ILIKE $%d ESCAPE '\'
+			a.title ILIKE $%d ESCAPE '!'
+			OR a.preview ILIKE $%d ESCAPE '!'
+			OR a.content ILIKE $%d ESCAPE '!'
 			OR EXISTS (
 				SELECT 1 FROM article_tags at2
 				JOIN tags t2 ON at2.tag_id = t2.id
-				WHERE at2.article_id = a.id AND t2.name ILIKE $%d ESCAPE '\'
+				WHERE at2.article_id = a.id AND t2.name ILIKE $%d ESCAPE '!'
 			)
-		)`, idx, idx))
+		)`, qIdx, qIdx, qIdx, tIdx))
 	}
 
-	if tag != "" {
-		args = append(args, tag)
+	for _, tg := range tags {
+		if tg == "" {
+			continue
+		}
+		args = append(args, tg)
 		idx := len(args)
 		conds = append(conds, fmt.Sprintf(`EXISTS (
-			SELECT 1 FROM article_tags at3
-			JOIN tags t3 ON at3.tag_id = t3.id
-			WHERE at3.article_id = a.id AND LOWER(t3.name) = LOWER($%d)
+			SELECT 1 FROM article_tags at_f
+			JOIN tags t_f ON at_f.tag_id = t_f.id
+			WHERE at_f.article_id = a.id AND LOWER(t_f.name) = LOWER($%d)
 		)`, idx))
+	}
+
+	whereClause := " WHERE " + strings.Join(conds, " AND ")
+
+	var total int
+	countQuery := `SELECT COUNT(*) FROM articles a JOIN users u ON a.author_id = u.id` + whereClause
+	if err := r.db.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
 	}
 
 	args = append(args, limit, offset)
@@ -219,25 +237,45 @@ func (r *articleRepo) List(ctx context.Context, limit, offset int, searchQuery, 
 	offsetIdx := len(args)
 
 	query := articleSelectFields +
-		" WHERE " + strings.Join(conds, " AND ") +
+		whereClause +
 		fmt.Sprintf(" GROUP BY a.id, u.username, u.email ORDER BY a.created_at DESC LIMIT $%d OFFSET $%d", limitIdx, offsetIdx)
 
-	return r.fetchArticles(ctx, query, args...)
+	articles, err := r.fetchArticles(ctx, query, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	return articles, total, nil
 }
 
-func (r *articleRepo) ListByAuthorID(ctx context.Context, authorID uuid.UUID, includeUnlisted bool, limit, offset int) ([]*domain.Article, error) {
-	whereExtra := "AND a.visibility = 'public' AND a.moderation_status = 'approved'"
-	if includeUnlisted {
-		whereExtra = ""
+func (r *articleRepo) ListByAuthorID(ctx context.Context, authorID uuid.UUID, includeUnlisted bool, filter string, limit, offset int) ([]*domain.Article, int, error) {
+	conds := []string{
+		"a.author_id = $1",
+		"a.is_published = TRUE",
 	}
 
-	query := articleSelectFields + fmt.Sprintf(`
-		WHERE a.author_id = $1 AND a.is_published = TRUE %s
-		GROUP BY a.id, u.username, u.email
-		ORDER BY a.created_at DESC
-		LIMIT $2 OFFSET $3
-	`, whereExtra)
-	return r.fetchArticles(ctx, query, authorID, limit, offset)
+	if !includeUnlisted || filter == "public" {
+		conds = append(conds, "a.visibility = 'public'", "a.moderation_status = 'approved'")
+	} else if filter == "unlisted" {
+		conds = append(conds, "NOT (a.visibility = 'public' AND a.moderation_status = 'approved')")
+	}
+
+	whereClause := " WHERE " + strings.Join(conds, " AND ")
+
+	var total int
+	countQuery := `SELECT COUNT(*) FROM articles a` + whereClause
+	if err := r.db.QueryRow(ctx, countQuery, authorID).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	query := articleSelectFields +
+		whereClause +
+		" GROUP BY a.id, u.username, u.email ORDER BY a.created_at DESC LIMIT $2 OFFSET $3"
+
+	articles, err := r.fetchArticles(ctx, query, authorID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	return articles, total, nil
 }
 
 func (r *articleRepo) ListPendingModeration(ctx context.Context, limit, offset int) ([]*domain.Article, error) {

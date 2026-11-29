@@ -85,7 +85,12 @@ func (r *userRepo) GetByVerificationToken(ctx context.Context, token string) (*d
 	`, token)
 }
 
-func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserProfile, error) {
+func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserProfile, int, error) {
+	var total int
+	if err := r.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
 	query := `
 		SELECT id, username, created_at
 		FROM users
@@ -94,7 +99,7 @@ func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserP
 	`
 	rows, err := r.db.Query(ctx, query, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 
@@ -102,11 +107,11 @@ func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserP
 	for rows.Next() {
 		u := &domain.UserProfile{}
 		if err := rows.Scan(&u.ID, &u.Username, &u.CreatedAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		users = append(users, u)
 	}
-	return users, nil
+	return users, total, nil
 }
 
 func (r *userRepo) Update(ctx context.Context, u *domain.User) error {
