@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"log"
 	"regexp"
 	"time"
 
@@ -71,7 +72,9 @@ func (s *authService) Register(ctx context.Context, username, email, password st
 	}
 
 	go func() {
-		_ = s.mailer.SendVerificationEmail(email, verToken)
+		if err := s.mailer.SendVerificationEmail(email, verToken); err != nil {
+			log.Printf("[MAILER ERROR] to=%s err=%v", email, err)
+		}
 	}()
 
 	return nil
