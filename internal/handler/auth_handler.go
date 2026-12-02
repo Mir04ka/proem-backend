@@ -58,7 +58,8 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 }
 
 type loginDTO struct {
-	Email    string `json:"email" binding:"required,email"`
+	Login    string `json:"login"`
+	Email    string `json:"email"`
 	Password string `json:"password" binding:"required"`
 }
 
@@ -69,7 +70,16 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	tokenStr, user, err := h.authService.Login(c.Request.Context(), dto.Email, dto.Password)
+	identifier := dto.Login
+	if identifier == "" {
+		identifier = dto.Email
+	}
+	if identifier == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "login or email is required"})
+		return
+	}
+
+	tokenStr, user, err := h.authService.Login(c.Request.Context(), identifier, dto.Password)
 	if err != nil {
 		HandleError(c, err)
 		return
@@ -79,6 +89,47 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		"token": tokenStr,
 		"user":  user,
 	})
+}
+
+type forgotPasswordDTO struct {
+	Email string `json:"email" binding:"required,email"`
+}
+
+func (h *AuthHandler) ForgotPassword(c *gin.Context) {
+	var dto forgotPasswordDTO
+	if err := c.ShouldBindJSON(&dto); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := h.authService.ForgotPassword(c.Request.Context(), dto.Email); err != nil {
+		HandleError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"message": "If an account with this email exists, a password reset link has been sent.",
+	})
+}
+
+type resetPasswordDTO struct {
+	Token       string `json:"token" binding:"required"`
+	NewPassword string `json:"new_password" binding:"required,min=8"`
+}
+
+func (h *AuthHandler) ResetPassword(c *gin.Context) {
+	var dto resetPasswordDTO
+	if err := c.ShouldBindJSON(&dto); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := h.authService.ResetPassword(c.Request.Context(), dto.Token, dto.NewPassword); err != nil {
+		HandleError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"message": "Password reset successfully"})
 }
 
 type changePasswordDTO struct {

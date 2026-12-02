@@ -91,6 +91,8 @@ func main() {
 			auth.POST("/register", authHandler.Register)
 			auth.GET("/verify", authHandler.VerifyEmail)
 			auth.POST("/login", authHandler.Login)
+			auth.POST("/forgot-password", authHandler.ForgotPassword)
+			auth.POST("/reset-password", authHandler.ResetPassword)
 			auth.POST("/change-password", authMiddleware, authHandler.ChangePassword)
 		}
 

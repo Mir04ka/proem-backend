@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log"
 	"regexp"
+	"strings"
 	"time"
 
 	"proem-backend/internal/domain"
@@ -21,6 +23,8 @@ type AuthService interface {
 	Register(ctx context.Context, username, email, password string) error
 	VerifyEmail(ctx context.Context, verificationToken string) error
 	Login(ctx context.Context, email, password string) (string, *domain.User, error)
+	ForgotPassword(ctx context.Context, email string) error
+	ResetPassword(ctx context.Context, resetToken, newPassword string) error
 	ChangePassword(ctx context.Context, userID uuid.UUID, oldPassword, newPassword string) error
 	GetProfile(ctx context.Context, userID uuid.UUID) (*domain.UserProfile, error)
 	GetProfileByUsername(ctx context.Context, username string) (*domain.UserProfile, error)
@@ -98,8 +102,21 @@ func (s *authService) VerifyEmail(ctx context.Context, verToken string) error {
 	return s.userRepo.Update(ctx, user)
 }
 
-func (s *authService) Login(ctx context.Context, email, password string) (string, *domain.User, error) {
-	user, err := s.userRepo.GetByEmail(ctx, email)
+func (s *authService) Login(ctx context.Context, loginOrEmail, password string) (string, *domain.User, error) {
+	identifier := strings.TrimSpace(loginOrEmail)
+	if identifier == "" {
+		return "", nil, domain.ErrInvalidCredentials
+	}
+
+	var (
+		user *domain.User
+		err  error
+	)
+	if strings.Contains(identifier, "@") {
+		user, err = s.userRepo.GetByEmail(ctx, identifier)
+	} else {
+		user, err = s.userRepo.GetByUsername(ctx, identifier)
+	}
 	if err != nil {
 		return "", nil, domain.ErrInvalidCredentials
 	}
@@ -118,6 +135,62 @@ func (s *authService) Login(ctx context.Context, email, password string) (string
 	}
 
 	return tokenStr, user, nil
+}
+
+func (s *authService) ForgotPassword(ctx context.Context, email string) error {
+	user, err := s.userRepo.GetByEmail(ctx, strings.TrimSpace(email))
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		return err
+	}
+	resetToken := hex.EncodeToString(bytes)
+	expiresAt := time.Now().Add(1 * time.Hour)
+
+	user.PasswordResetToken = &resetToken
+	user.PasswordResetExpiresAt = &expiresAt
+	user.UpdatedAt = time.Now()
+
+	if err := s.userRepo.Update(ctx, user); err != nil {
+		return err
+	}
+
+	go func() {
+		if err := s.mailer.SendPasswordResetEmail(user.Email, resetToken); err != nil {
+			log.Printf("[MAILER ERROR] reset password to=%s err=%v", user.Email, err)
+		}
+	}()
+
+	return nil
+}
+
+func (s *authService) ResetPassword(ctx context.Context, resetToken, newPassword string) error {
+	user, err := s.userRepo.GetByPasswordResetToken(ctx, resetToken)
+	if err != nil {
+		return domain.ErrInvalidToken
+	}
+
+	if user.PasswordResetExpiresAt == nil || time.Now().After(*user.PasswordResetExpiresAt) {
+		return domain.ErrInvalidToken
+	}
+
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+
+	user.PasswordHash = string(newHash)
+	user.PasswordResetToken = nil
+	user.PasswordResetExpiresAt = nil
+	user.UpdatedAt = time.Now()
+
+	return s.userRepo.Update(ctx, user)
 }
 
 func (s *authService) ChangePassword(ctx context.Context, userID uuid.UUID, oldPassword, newPassword string) error {

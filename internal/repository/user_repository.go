@@ -42,11 +42,20 @@ func (r *userRepo) Create(ctx context.Context, u *domain.User) error {
 	return nil
 }
 
+const userSelectCols = `
+	id, username, email, password_hash, role, is_verified,
+	verification_token, verification_expires_at,
+	password_reset_token, password_reset_expires_at,
+	created_at, updated_at
+`
+
 func (r *userRepo) getOne(ctx context.Context, query string, arg interface{}) (*domain.User, error) {
 	u := &domain.User{}
 	err := r.db.QueryRow(ctx, query, arg).Scan(
 		&u.ID, &u.Username, &u.Email, &u.PasswordHash, &u.Role, &u.IsVerified,
-		&u.VerificationToken, &u.VerificationExpiresAt, &u.CreatedAt, &u.UpdatedAt,
+		&u.VerificationToken, &u.VerificationExpiresAt,
+		&u.PasswordResetToken, &u.PasswordResetExpiresAt,
+		&u.CreatedAt, &u.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -58,31 +67,23 @@ func (r *userRepo) getOne(ctx context.Context, query string, arg interface{}) (*
 }
 
 func (r *userRepo) GetByID(ctx context.Context, id uuid.UUID) (*domain.User, error) {
-	return r.getOne(ctx, `
-		SELECT id, username, email, password_hash, role, is_verified, verification_token, verification_expires_at, created_at, updated_at
-		FROM users WHERE id = $1
-	`, id)
+	return r.getOne(ctx, `SELECT `+userSelectCols+` FROM users WHERE id = $1`, id)
 }
 
 func (r *userRepo) GetByEmail(ctx context.Context, email string) (*domain.User, error) {
-	return r.getOne(ctx, `
-		SELECT id, username, email, password_hash, role, is_verified, verification_token, verification_expires_at, created_at, updated_at
-		FROM users WHERE email = $1
-	`, email)
+	return r.getOne(ctx, `SELECT `+userSelectCols+` FROM users WHERE LOWER(email) = LOWER($1)`, email)
 }
 
 func (r *userRepo) GetByUsername(ctx context.Context, username string) (*domain.User, error) {
-	return r.getOne(ctx, `
-		SELECT id, username, email, password_hash, role, is_verified, verification_token, verification_expires_at, created_at, updated_at
-		FROM users WHERE username = $1
-	`, username)
+	return r.getOne(ctx, `SELECT `+userSelectCols+` FROM users WHERE LOWER(username) = LOWER($1)`, username)
 }
 
 func (r *userRepo) GetByVerificationToken(ctx context.Context, token string) (*domain.User, error) {
-	return r.getOne(ctx, `
-		SELECT id, username, email, password_hash, role, is_verified, verification_token, verification_expires_at, created_at, updated_at
-		FROM users WHERE verification_token = $1
-	`, token)
+	return r.getOne(ctx, `SELECT `+userSelectCols+` FROM users WHERE verification_token = $1`, token)
+}
+
+func (r *userRepo) GetByPasswordResetToken(ctx context.Context, token string) (*domain.User, error) {
+	return r.getOne(ctx, `SELECT `+userSelectCols+` FROM users WHERE password_reset_token = $1`, token)
 }
 
 func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserProfile, int, error) {
@@ -118,12 +119,16 @@ func (r *userRepo) Update(ctx context.Context, u *domain.User) error {
 	query := `
 		UPDATE users
 		SET username = $2, email = $3, password_hash = $4, role = $5, is_verified = $6,
-		    verification_token = $7, verification_expires_at = $8, updated_at = $9
+		    verification_token = $7, verification_expires_at = $8,
+		    password_reset_token = $9, password_reset_expires_at = $10,
+		    updated_at = $11
 		WHERE id = $1
 	`
 	_, err := r.db.Exec(ctx, query,
 		u.ID, u.Username, u.Email, u.PasswordHash, u.Role, u.IsVerified,
-		u.VerificationToken, u.VerificationExpiresAt, u.UpdatedAt,
+		u.VerificationToken, u.VerificationExpiresAt,
+		u.PasswordResetToken, u.PasswordResetExpiresAt,
+		u.UpdatedAt,
 	)
 	return err
 }
