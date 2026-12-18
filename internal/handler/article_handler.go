@@ -233,3 +233,20 @@ func (h *ArticleHandler) AddComment(c *gin.Context) {
 	}
 	c.JSON(http.StatusCreated, comment)
 }
+
+func (h *ArticleHandler) ListTags(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "24"))
+	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
+
+	tags, total, err := h.articleService.ListTags(c.Request.Context(), limit, offset)
+	if err != nil {
+		HandleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items":  tags,
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
+}

@@ -76,7 +76,6 @@ func main() {
 	router.Use(gin.Logger())
 	router.Use(middleware.CORSMiddleware())
 
-	// Раздача загруженных изображений
 	router.Static("/uploads", cfg.UploadDir)
 
 	authMiddleware := middleware.AuthMiddleware(jwtManager)
@@ -124,6 +123,9 @@ func main() {
 			articleSingle.POST("/:id/comments", authMiddleware, articleHandler.AddComment)
 		}
 
+		// Tags
+		api.GET("/tags", articleHandler.ListTags)
+
 		// Admin API
 		admin := api.Group("/admin", authMiddleware, adminMiddleware)
 		{
@@ -140,7 +142,6 @@ func main() {
 		}
 	}
 
-	// Выводим все зарегистрированные маршруты в лог при старте
 	log.Println("--- REGISTERED ROUTES ---")
 	for _, r := range router.Routes() {
 		log.Printf("[ROUTE] %-6s %s\n", r.Method, r.Path)

@@ -432,3 +432,50 @@ func (r *articleRepo) GetComments(ctx context.Context, articleID uuid.UUID) ([]*
 	}
 	return comments, nil
 }
+
+func (r *articleRepo) ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error) {
+	var total int
+	countQuery := `
+		SELECT COUNT(*) FROM (
+			SELECT t.id
+			FROM tags t
+			JOIN article_tags at ON at.tag_id = t.id
+			JOIN articles a ON a.id = at.article_id
+			WHERE a.is_published = TRUE
+			  AND a.visibility = 'public'
+			  AND a.moderation_status = 'approved'
+			GROUP BY t.id
+		) sub
+	`
+	if err := r.db.QueryRow(ctx, countQuery).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	query := `
+		SELECT t.id, t.name, COUNT(DISTINCT a.id) AS articles_count
+		FROM tags t
+		JOIN article_tags at ON at.tag_id = t.id
+		JOIN articles a ON a.id = at.article_id
+		WHERE a.is_published = TRUE
+		  AND a.visibility = 'public'
+		  AND a.moderation_status = 'approved'
+		GROUP BY t.id, t.name
+		ORDER BY articles_count DESC, LOWER(t.name) ASC
+		LIMIT $1 OFFSET $2
+	`
+	rows, err := r.db.Query(ctx, query, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	items := make([]*domain.TagItem, 0)
+	for rows.Next() {
+		item := &domain.TagItem{}
+		if err := rows.Scan(&item.ID, &item.Name, &item.ArticlesCount); err != nil {
+			return nil, 0, err
+		}
+		items = append(items, item)
+	}
+	return items, total, nil
+}

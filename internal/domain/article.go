@@ -50,6 +50,12 @@ type Comment struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+type TagItem struct {
+	ID            uuid.UUID `json:"id"`
+	Name          string    `json:"name"`
+	ArticlesCount int       `json:"articles_count"`
+}
+
 type ArticleRepository interface {
 	Create(ctx context.Context, article *Article, tags []string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*Article, error)
@@ -68,4 +74,6 @@ type ArticleRepository interface {
 	AddComment(ctx context.Context, comment *Comment) error
 	GetCommentByID(ctx context.Context, commentID uuid.UUID) (*Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*Comment, error)
+
+	ListTags(ctx context.Context, limit, offset int) ([]*TagItem, int, error)
 }

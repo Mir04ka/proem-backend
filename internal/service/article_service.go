@@ -19,6 +19,7 @@ type ArticleService interface {
 	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error)
 	AddComment(ctx context.Context, articleID, authorID uuid.UUID, parentID *uuid.UUID, content string) (*domain.Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*domain.Comment, error)
+	ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error)
 
 	// Admin only
 	ListModerationRequests(ctx context.Context, limit, offset int) ([]*domain.Article, error)
@@ -38,7 +39,6 @@ func NewArticleService(repo domain.ArticleRepository) ArticleService {
 func (s *articleService) Publish(ctx context.Context, authorID uuid.UUID, title, content string, tags []string, isPublic bool) (*domain.Article, error) {
 	modStatus := domain.ModerationNone
 	if isPublic {
-		// При публикации для всех статья сразу доступна по ссылке, а в общую ленту попадёт после апрува
 		modStatus = domain.ModerationPending
 	}
 
@@ -245,7 +245,17 @@ func (s *articleService) GetComments(ctx context.Context, articleID uuid.UUID) (
 	return roots, nil
 }
 
-// --- Админ-методы ---
+func (s *articleService) ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 24
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.repo.ListTags(ctx, limit, offset)
+}
+
+// Admin
 
 func (s *articleService) ListModerationRequests(ctx context.Context, limit, offset int) ([]*domain.Article, error) {
 	if limit <= 0 || limit > 100 {

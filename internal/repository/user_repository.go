@@ -93,9 +93,17 @@ func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserP
 	}
 
 	query := `
-		SELECT id, username, created_at
-		FROM users
-		ORDER BY created_at DESC
+		SELECT u.id, u.username, u.created_at,
+		       (
+		           SELECT COUNT(*)
+		           FROM articles a
+		           WHERE a.author_id = u.id 
+		             AND a.is_published = TRUE 
+		             AND a.visibility = 'public' 
+		             AND a.moderation_status = 'approved'
+		       ) AS articles_count
+		FROM users u
+		ORDER BY articles_count DESC
 		LIMIT $1 OFFSET $2
 	`
 	rows, err := r.db.Query(ctx, query, limit, offset)
@@ -107,7 +115,7 @@ func (r *userRepo) List(ctx context.Context, limit, offset int) ([]*domain.UserP
 	users := make([]*domain.UserProfile, 0)
 	for rows.Next() {
 		u := &domain.UserProfile{}
-		if err := rows.Scan(&u.ID, &u.Username, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.CreatedAt, &u.ArticlesCount); err != nil {
 			return nil, 0, err
 		}
 		users = append(users, u)
