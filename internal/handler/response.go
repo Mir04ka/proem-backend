@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"proem-backend/internal/domain"
@@ -27,6 +28,7 @@ func HandleError(c *gin.Context, err error) {
 		errors.Is(err, domain.ErrArticleNotPending):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
+		log.Printf("[INTERNAL ERROR] %s %s: %v", c.Request.Method, c.Request.URL.Path, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error"})
 	}
 }
