@@ -64,8 +64,7 @@ func main() {
 	articleRepo := repository.NewArticleRepository(dbPool)
 
 	authService := service.NewAuthService(userRepo, jwtManager, mailerService)
-	langDetector := service.NewLanguageDetector()
-	articleService := service.NewArticleService(articleRepo, langDetector)
+	articleService := service.NewArticleService(articleRepo)
 
 	authHandler := handler.NewAuthHandler(authService)
 	articleHandler := handler.NewArticleHandler(articleService)

@@ -235,11 +235,10 @@ func (h *ArticleHandler) AddComment(c *gin.Context) {
 }
 
 func (h *ArticleHandler) ListTags(c *gin.Context) {
-	showSystem, _ := strconv.ParseBool(c.DefaultQuery("show_system", "true"))
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "24"))
 	offset, _ := strconv.Atoi(c.DefaultQuery("offset", "0"))
 
-	tags, total, err := h.articleService.ListTags(c.Request.Context(), showSystem, limit, offset)
+	tags, total, err := h.articleService.ListTags(c.Request.Context(), limit, offset)
 	if err != nil {
 		HandleError(c, err)
 		return

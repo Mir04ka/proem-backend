@@ -42,7 +42,7 @@ func (s *localStorageService) UploadImage(fileHeader *multipart.FileHeader) (str
 	}
 	defer file.Close()
 
-	// magic bytes
+	// Валидация MIME-типа через чтение первых 512 байт (magic bytes)
 	buf := make([]byte, 512)
 	n, err := file.Read(buf)
 	if err != nil && err != io.EOF {
@@ -62,10 +62,12 @@ func (s *localStorageService) UploadImage(fileHeader *multipart.FileHeader) (str
 		return "", domain.ErrInvalidFileFormat
 	}
 
+	// Сбрасываем курсор чтения файла обратно в начало
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
 
+	// Генерируем уникальное имя файла
 	newFileName := fmt.Sprintf("%s%s", uuid.New().String(), ext)
 	dstPath := filepath.Join(s.cfg.UploadDir, newFileName)
 
@@ -79,6 +81,7 @@ func (s *localStorageService) UploadImage(fileHeader *multipart.FileHeader) (str
 		return "", err
 	}
 
+	// Возвращаем публичный путь
 	publicURL := fmt.Sprintf("%s/uploads/%s", strings.TrimRight(s.cfg.AppBaseUrl, "/"), newFileName)
 	return publicURL, nil
 }

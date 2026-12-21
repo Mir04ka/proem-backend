@@ -27,8 +27,7 @@ const articleSelectFields = `
 	       a.views_count,
 	       (SELECT COUNT(*) FROM comments WHERE article_id = a.id) AS comments_count,
 	       (SELECT COALESCE(SUM(value), 0) FROM article_votes WHERE article_id = a.id) AS rating,
-	       COALESCE(array_remove(array_agg(DISTINCT CASE WHEN NOT t.is_system THEN t.name END), NULL), '{}') AS tags,
-	       COALESCE(array_remove(array_agg(DISTINCT CASE WHEN t.is_system THEN t.name END), NULL), '{}') AS system_tags,
+	       COALESCE(array_remove(array_agg(DISTINCT t.name), NULL), '{}') AS tags,
 	       a.created_at, a.updated_at
 	FROM articles a
 	JOIN users u ON a.author_id = u.id
@@ -41,12 +40,12 @@ func scanArticle(row pgx.Row) (*domain.Article, error) {
 	err := row.Scan(
 		&a.ID, &a.AuthorID, &a.AuthorUsername, &a.AuthorEmail, &a.Title, &a.Preview, &a.Content,
 		&a.IsPublished, &a.Visibility, &a.ModerationStatus, &a.ModerationReason,
-		&a.ViewsCount, &a.CommentsCount, &a.Rating, &a.Tags, &a.SystemTags, &a.CreatedAt, &a.UpdatedAt,
+		&a.ViewsCount, &a.CommentsCount, &a.Rating, &a.Tags, &a.CreatedAt, &a.UpdatedAt,
 	)
 	return a, err
 }
 
-func (r *articleRepo) Create(ctx context.Context, a *domain.Article, tags, systemTags []string) error {
+func (r *articleRepo) Create(ctx context.Context, a *domain.Article, tags []string) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -66,17 +65,14 @@ func (r *articleRepo) Create(ctx context.Context, a *domain.Article, tags, syste
 		return err
 	}
 
-	if err := r.syncTags(ctx, tx, a.ID, tags, false); err != nil {
-		return err
-	}
-	if err := r.syncTags(ctx, tx, a.ID, systemTags, true); err != nil {
+	if err := r.syncTags(ctx, tx, a.ID, tags); err != nil {
 		return err
 	}
 
 	return tx.Commit(ctx)
 }
 
-func (r *articleRepo) Update(ctx context.Context, a *domain.Article, tags, systemTags []string) error {
+func (r *articleRepo) Update(ctx context.Context, a *domain.Article, tags []string) error {
 	tx, err := r.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -100,10 +96,7 @@ func (r *articleRepo) Update(ctx context.Context, a *domain.Article, tags, syste
 	if _, err := tx.Exec(ctx, `DELETE FROM article_tags WHERE article_id = $1`, a.ID); err != nil {
 		return err
 	}
-	if err := r.syncTags(ctx, tx, a.ID, tags, false); err != nil {
-		return err
-	}
-	if err := r.syncTags(ctx, tx, a.ID, systemTags, true); err != nil {
+	if err := r.syncTags(ctx, tx, a.ID, tags); err != nil {
 		return err
 	}
 
@@ -126,19 +119,18 @@ func (r *articleRepo) UpdateModeration(ctx context.Context, id uuid.UUID, isPubl
 	return nil
 }
 
-func (r *articleRepo) syncTags(ctx context.Context, tx pgx.Tx, articleID uuid.UUID, tags []string, isSystem bool) error {
-	for _, raw := range tags {
-		tag := strings.TrimSpace(strings.TrimPrefix(raw, "#"))
+func (r *articleRepo) syncTags(ctx context.Context, tx pgx.Tx, articleID uuid.UUID, tags []string) error {
+	for _, tag := range tags {
 		if tag == "" {
 			continue
 		}
 		var tagID uuid.UUID
 		tagQuery := `
-			INSERT INTO tags (name, is_system) VALUES ($1, $2)
-			ON CONFLICT (name, is_system) DO UPDATE SET name = EXCLUDED.name
+			INSERT INTO tags (name) VALUES ($1)
+			ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
 			RETURNING id
 		`
-		if err := tx.QueryRow(ctx, tagQuery, tag, isSystem).Scan(&tagID); err != nil {
+		if err := tx.QueryRow(ctx, tagQuery, tag).Scan(&tagID); err != nil {
 			return err
 		}
 
@@ -441,12 +433,7 @@ func (r *articleRepo) GetComments(ctx context.Context, articleID uuid.UUID) ([]*
 	return comments, nil
 }
 
-func (r *articleRepo) ListTags(ctx context.Context, showSystem bool, limit, offset int) ([]*domain.TagItem, int, error) {
-	systemFilter := ""
-	if !showSystem {
-		systemFilter = " AND t.is_system = FALSE"
-	}
-
+func (r *articleRepo) ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error) {
 	var total int
 	countQuery := `
 		SELECT COUNT(*) FROM (
@@ -457,7 +444,6 @@ func (r *articleRepo) ListTags(ctx context.Context, showSystem bool, limit, offs
 			WHERE a.is_published = TRUE
 			  AND a.visibility = 'public'
 			  AND a.moderation_status = 'approved'
-	` + systemFilter + `
 			GROUP BY t.id
 		) sub
 	`
@@ -466,14 +452,13 @@ func (r *articleRepo) ListTags(ctx context.Context, showSystem bool, limit, offs
 	}
 
 	query := `
-		SELECT t.id, t.name, COUNT(DISTINCT a.id) AS articles_count, t.is_system
+		SELECT t.id, t.name, COUNT(DISTINCT a.id) AS articles_count
 		FROM tags t
 		JOIN article_tags at ON at.tag_id = t.id
 		JOIN articles a ON a.id = at.article_id
 		WHERE a.is_published = TRUE
 		  AND a.visibility = 'public'
 		  AND a.moderation_status = 'approved'
-	` + systemFilter + `
 		GROUP BY t.id, t.name
 		ORDER BY articles_count DESC, LOWER(t.name) ASC
 		LIMIT $1 OFFSET $2
@@ -487,7 +472,7 @@ func (r *articleRepo) ListTags(ctx context.Context, showSystem bool, limit, offs
 	items := make([]*domain.TagItem, 0)
 	for rows.Next() {
 		item := &domain.TagItem{}
-		if err := rows.Scan(&item.ID, &item.Name, &item.ArticlesCount, &item.IsSystem); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.ArticlesCount); err != nil {
 			return nil, 0, err
 		}
 		items = append(items, item)

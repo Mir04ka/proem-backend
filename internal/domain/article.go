@@ -34,7 +34,6 @@ type Article struct {
 	Rating           int       `json:"rating"`
 	UserVote         int       `json:"user_vote"`
 	Tags             []string  `json:"tags"`
-	SystemTags       []string  `json:"system_tags"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
@@ -55,14 +54,13 @@ type TagItem struct {
 	ID            uuid.UUID `json:"id"`
 	Name          string    `json:"name"`
 	ArticlesCount int       `json:"articles_count"`
-	IsSystem      bool      `json:"is_system"`
 }
 
 type ArticleRepository interface {
-	Create(ctx context.Context, article *Article, tags, systemTags []string) error
+	Create(ctx context.Context, article *Article, tags []string) error
 	GetByID(ctx context.Context, id uuid.UUID) (*Article, error)
 	GetByIDAnyStatus(ctx context.Context, id uuid.UUID) (*Article, error)
-	Update(ctx context.Context, article *Article, tags, systemTags []string) error
+	Update(ctx context.Context, article *Article, tags []string) error
 	UpdateModeration(ctx context.Context, id uuid.UUID, isPublished bool, visibility, moderationStatus string, reason *string) error
 
 	List(ctx context.Context, limit, offset int, query string, tags []string) ([]*Article, int, error)
@@ -77,5 +75,5 @@ type ArticleRepository interface {
 	GetCommentByID(ctx context.Context, commentID uuid.UUID) (*Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*Comment, error)
 
-	ListTags(ctx context.Context, showSystem bool, limit, offset int) ([]*TagItem, int, error)
+	ListTags(ctx context.Context, limit, offset int) ([]*TagItem, int, error)
 }

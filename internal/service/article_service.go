@@ -19,7 +19,7 @@ type ArticleService interface {
 	Vote(ctx context.Context, articleID, userID uuid.UUID, value int16) (int, int, error)
 	AddComment(ctx context.Context, articleID, authorID uuid.UUID, parentID *uuid.UUID, content string) (*domain.Comment, error)
 	GetComments(ctx context.Context, articleID uuid.UUID) ([]*domain.Comment, error)
-	ListTags(ctx context.Context, showSystem bool, limit, offset int) ([]*domain.TagItem, int, error)
+	ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error)
 
 	// Admin only
 	ListModerationRequests(ctx context.Context, limit, offset int) ([]*domain.Article, error)
@@ -29,42 +29,11 @@ type ArticleService interface {
 }
 
 type articleService struct {
-	repo         domain.ArticleRepository
-	langDetector LanguageDetector
+	repo domain.ArticleRepository
 }
 
-func NewArticleService(repo domain.ArticleRepository, langDetector LanguageDetector) ArticleService {
-	return &articleService{
-		repo:         repo,
-		langDetector: langDetector,
-	}
-}
-
-func cleanUserTags(tags []string) []string {
-	seen := make(map[string]struct{}, len(tags))
-	result := make([]string, 0, len(tags))
-	for _, raw := range tags {
-		clean := strings.TrimSpace(strings.TrimPrefix(raw, "#"))
-		if clean == "" {
-			continue
-		}
-		lower := strings.ToLower(clean)
-		if _, ok := seen[lower]; !ok {
-			seen[lower] = struct{}{}
-			result = append(result, clean)
-		}
-	}
-	return result
-}
-
-func (s *articleService) detectSystemTags(title, content string) []string {
-	if s.langDetector == nil {
-		return []string{}
-	}
-	if tag := s.langDetector.DetectSystemTag(title, content); tag != "" {
-		return []string{tag}
-	}
-	return []string{}
+func NewArticleService(repo domain.ArticleRepository) ArticleService {
+	return &articleService{repo: repo}
 }
 
 func (s *articleService) Publish(ctx context.Context, authorID uuid.UUID, title, content string, tags []string, isPublic bool) (*domain.Article, error) {
@@ -72,9 +41,6 @@ func (s *articleService) Publish(ctx context.Context, authorID uuid.UUID, title,
 	if isPublic {
 		modStatus = domain.ModerationPending
 	}
-
-	userTags := cleanUserTags(tags)
-	systemTags := s.detectSystemTags(title, content)
 
 	now := time.Now()
 	article := &domain.Article{
@@ -86,13 +52,12 @@ func (s *articleService) Publish(ctx context.Context, authorID uuid.UUID, title,
 		IsPublished:      true,
 		Visibility:       domain.VisibilityUnlisted,
 		ModerationStatus: modStatus,
-		Tags:             userTags,
-		SystemTags:       systemTags,
+		Tags:             tags,
 		CreatedAt:        now,
 		UpdatedAt:        now,
 	}
 
-	if err := s.repo.Create(ctx, article, userTags, systemTags); err != nil {
+	if err := s.repo.Create(ctx, article, tags); err != nil {
 		return nil, err
 	}
 	return article, nil
@@ -108,18 +73,15 @@ func (s *articleService) Update(ctx context.Context, authorID, articleID uuid.UU
 		return nil, domain.ErrForbidden
 	}
 
-	userTags := cleanUserTags(tags)
-	systemTags := s.detectSystemTags(title, content)
-
 	article.Title = title
 	article.Content = content
 	article.Preview = GeneratePreview(content, 250)
-	article.Tags = userTags
-	article.SystemTags = systemTags
+	article.Tags = tags
 	article.UpdatedAt = time.Now()
 
 	if isPublic != nil {
 		if *isPublic {
+			// При любом изменении публичной статьи она снова должна пройти модерацию
 			article.Visibility = domain.VisibilityUnlisted
 			article.ModerationStatus = domain.ModerationPending
 			article.ModerationReason = nil
@@ -134,7 +96,7 @@ func (s *articleService) Update(ctx context.Context, authorID, articleID uuid.UU
 		article.ModerationReason = nil
 	}
 
-	if err := s.repo.Update(ctx, article, userTags, systemTags); err != nil {
+	if err := s.repo.Update(ctx, article, tags); err != nil {
 		return nil, err
 	}
 	return article, nil
@@ -283,14 +245,14 @@ func (s *articleService) GetComments(ctx context.Context, articleID uuid.UUID) (
 	return roots, nil
 }
 
-func (s *articleService) ListTags(ctx context.Context, showSystem bool, limit, offset int) ([]*domain.TagItem, int, error) {
+func (s *articleService) ListTags(ctx context.Context, limit, offset int) ([]*domain.TagItem, int, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 24
 	}
 	if offset < 0 {
 		offset = 0
 	}
-	return s.repo.ListTags(ctx, showSystem, limit, offset)
+	return s.repo.ListTags(ctx, limit, offset)
 }
 
 // Admin
